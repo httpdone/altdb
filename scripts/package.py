@@ -95,11 +95,15 @@ with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compressleve
         entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
         entry.create_system = 3
         entry.external_attr = (
-            0o100755 if name.startswith("bin/") or name.endswith(".sh") else 0o100644
+            0o100755
+            if name.startswith("bin/")
+            or name.endswith(".sh")
+            or name.endswith("/update-binary")
+            else 0o100644
         ) << 16
         entry.compress_type = zipfile.ZIP_DEFLATED
         content = module_prop.encode("utf-8") if name == "module.prop" else path.read_bytes()
-        if name.endswith(".sh"):
+        if name.endswith((".sh", ".rule", "/update-binary", "/updater-script")):
             content = content.replace(b"\r\n", b"\n")
         archive.writestr(entry, content)
 digest = hashlib.sha256(output.read_bytes()).hexdigest()

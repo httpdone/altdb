@@ -84,6 +84,22 @@ pub fn prevent_escalation() -> Result<()> {
     Ok(())
 }
 
+pub fn is_magisk() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(ctx) = fs::read_to_string("/proc/self/attr/current")
+            && ctx.trim_end_matches('\0').starts_with("u:r:magisk:")
+        {
+            return true;
+        }
+        std::path::Path::new("/data/adb/magisk").is_dir()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
 pub fn check() -> Result<Info> {
     ensure!(unsafe { libc::geteuid() } == 0, "requires root");
     ensure!(
@@ -91,17 +107,22 @@ pub fn check() -> Result<Info> {
         "requires Android 11+"
     );
     ensure!(cfg!(target_arch = "aarch64"), "requires ARM64");
-    let info = info()?;
-    validate_info(&info)?;
-    // Probe in a disposable process: this flag must never taint the supervisor.
-    let status = Command::new(std::env::current_exe()?)
-        .arg("probe-ksu")
-        .status()?;
-    ensure!(
-        status.success(),
-        "kernel does not implement KSU_NO_NEW_PRIVS"
-    );
-    Ok(info)
+    match info() {
+        Ok(info) => {
+            validate_info(&info)?;
+            // Probe in a disposable process: this flag must never taint the supervisor.
+            let status = Command::new(std::env::current_exe()?)
+                .arg("probe-ksu")
+                .status()?;
+            ensure!(
+                status.success(),
+                "kernel does not implement KSU_NO_NEW_PRIVS"
+            );
+            Ok(info)
+        }
+        Err(_) if is_magisk() => Ok(Info::default()),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn context(name: &str) -> Result<()> {
@@ -191,8 +212,16 @@ pub fn restrict_network(test: bool) -> Result<()> {
         );
         return Ok(());
     }
-    prevent_escalation()?;
-    identity(2000, &[3003])?;
+    if prevent_escalation().is_ok() {
+        identity(2000, &[3003])?;
+    } else if is_magisk() {
+        // Under Magisk there is no KernelSU DISABLE_ESCAPE ioctl. Drop to
+        // AID_NOBODY (9999) + AID_INET (3003) so even a root-authorized shell
+        // (UID 2000) policy cannot be used by the network parser process.
+        identity(9999, &[3003])?;
+    } else {
+        prevent_escalation()?;
+    }
     context("u:r:altdb_net:s0")?;
     ensure!(
         unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } == 0,
@@ -214,7 +243,11 @@ pub fn restrict_service(root: bool, test: bool) -> Result<()> {
         return Ok(());
     }
     if root {
-        context("u:r:ksu:s0")?;
+        if driver().is_ok() || !is_magisk() {
+            context("u:r:ksu:s0")?;
+        } else {
+            context("u:r:magisk:s0")?;
+        }
         return Ok(());
     }
     // AOSP adbd supplemental groups, API 30 baseline.

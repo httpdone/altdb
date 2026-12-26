@@ -63,10 +63,16 @@ fn run() -> Result<()> {
             let result = ksu::check();
             match result {
                 Ok(info) => {
+                    let runtime = if info.version > 0 {
+                        "kernelsu"
+                    } else {
+                        "magisk"
+                    };
                     println!(
                         "{}",
                         serde_json::json!({
                             "ok": true,
+                            "runtime": runtime,
                             "kernelsu": info,
                             "android_min": 30,
                             "arch": "aarch64",
