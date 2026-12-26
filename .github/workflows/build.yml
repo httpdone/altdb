@@ -1,0 +1,53 @@
+name: Build altdb (ARM64 Magisk/KSU)
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24 & pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install build tools (Ninja, CMake, pnpm)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+          npm install -g pnpm@10
+
+      - name: Setup Rust toolchain (from rust-toolchain.toml)
+        run: |
+          rustup show
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Configure Android NDK
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_DIR" ] && [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+            NDK_DIR="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+          fi
+          echo "Using NDK: $NDK_DIR"
+          test -d "$NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Build ARM64 module ZIP
+        run: python3 scripts/build.py
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: altdb-arm64-magisk-ksu
+          path: |
+            dist/altdb-v*-arm64.zip
+            dist/altdb-v*-arm64.zip.sha256
+          if-no-files-found: error
